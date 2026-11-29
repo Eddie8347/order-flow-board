@@ -5,7 +5,7 @@ import type { MarketData, MarketId } from '../data/types';
  * (price × volume), so "Top 50" is always the 50 busiest stocks of the session.
  * Crypto lists follow the venue's 24h volume ranking.
  */
-export type UniverseId = 'top50' | 'top100' | 'sp500' | 'all' | 'top20' | 'top40' | 'top80';
+export type UniverseId = 'top50' | 'top100' | 'sp500' | 'hs300' | 'all' | 'top20' | 'top40' | 'top80';
 
 export interface UniverseDef {
   id: UniverseId;
@@ -18,16 +18,24 @@ export const UNIVERSES: Record<MarketId, UniverseDef[]> = {
     { id: 'top50', label: 'Top 50', hint: 'the 50 most-traded names today' },
     { id: 'top100', label: 'Top 100', hint: 'the 100 most-traded names today' },
     { id: 'sp500', label: 'S&P 500', hint: 'every S&P 500 stock plus the index ETFs' },
-    { id: 'all', label: 'All', hint: 'the S&P 500 plus popular names outside it' },
+    // One hint per universe id is all the message catalog holds, so 'all'
+    // reads the same on every board that has it.
+    { id: 'all', label: 'All', hint: 'every name on this board' },
   ],
   crypto: [
     { id: 'top20', label: 'Top 20', hint: 'the 20 most-traded perpetuals' },
     { id: 'top40', label: 'Top 40', hint: 'the 40 most-traded perpetuals' },
     { id: 'top80', label: 'Top 80', hint: 'the 80 most-traded perpetuals' },
   ],
+  cn: [
+    { id: 'top50', label: 'Top 50', hint: 'the 50 most-traded names today' },
+    { id: 'top100', label: 'Top 100', hint: 'the 100 most-traded names today' },
+    { id: 'hs300', label: 'CSI 300', hint: 'every CSI 300 stock plus the index ETFs' },
+    { id: 'all', label: 'All', hint: 'every name on this board' },
+  ],
 };
 
-export const DEFAULT_UNIVERSE: Record<MarketId, UniverseId> = { us: 'sp500', crypto: 'top40' };
+export const DEFAULT_UNIVERSE: Record<MarketId, UniverseId> = { us: 'sp500', crypto: 'top40', cn: 'hs300' };
 
 export const universeDef = (market: MarketId, id: string | null | undefined): UniverseDef =>
   UNIVERSES[market].find(u => u.id === id) ?? UNIVERSES[market].find(u => u.id === DEFAULT_UNIVERSE[market])!;
@@ -63,7 +71,7 @@ export function selectUniverse(data: MarketData, id: UniverseId): Set<string> {
     case 'top80': symbols = top(80); break;
     case 'top50': symbols = top(50); break;
     case 'top100': symbols = top(100); break;
-    case 'sp500': symbols = data.assets.filter(a => a.group !== 'popular').map(a => a.symbol); break;
+    case 'sp500': case 'hs300': symbols = data.assets.filter(a => a.group !== 'popular').map(a => a.symbol); break;
     default: symbols = data.assets.map(a => a.symbol);
   }
   const set = new Set(symbols);

@@ -1,5 +1,6 @@
 import type { AssetSeries, Candle, MarketData, MarketId, StrikeRow } from '../data/types';
 import { sectorLabel } from '../data/universe';
+import { cnSlot } from '../data/time';
 
 /**
  * The flow model: every asset read over a window, sorted onto a side (bullish,
@@ -39,12 +40,18 @@ export const WINDOWS: Record<MarketId, WindowDef[]> = {
     { id: '1h', label: '1h', minutes: 60, floor: 0.25, confirm: '15m', scope: 'over the last hour' },
     { id: '15m', label: '15m', minutes: 15, floor: 0.12, confirm: '1h', scope: 'over the last 15 minutes' },
   ],
+  cn: [
+    { id: 'day', label: 'Day', minutes: null, floor: 0.5, confirm: '1h', scope: 'since the previous close' },
+    { id: '1h', label: '1h', minutes: 60, floor: 0.25, confirm: '15m', scope: 'over the last hour' },
+    { id: '15m', label: '15m', minutes: 15, floor: 0.12, confirm: '1h', scope: 'over the last 15 minutes' },
+  ],
 };
 
 /** Windows used only as the "shorter window agrees" check, not offered on the board. */
 const CHECK_ONLY: Record<MarketId, WindowDef[]> = {
   crypto: [{ id: '15m', label: '15m', minutes: 15, floor: 0.12, confirm: '1h', scope: 'over the last 15 minutes' }],
   us: [],
+  cn: [],
 };
 
 export const windowDef = (market: MarketId, id: WindowId): WindowDef =>
@@ -129,6 +136,8 @@ export interface FlowAsset {
   funding: number | null;
   oiValue: number | null;
   callPutRatio: number | null;
+  /** CN: today's net main-force inflow, yuan. */
+  netInflow: number | null;
   checks: Check[];
   checksHeld: number;
   checksCounted: number;
@@ -241,14 +250,14 @@ function oiAt(series: AssetSeries, t: number): number | null {
   return best ?? oi[0].oi;
 }
 
-/** Volume over [start, asOf] against what this asset usually trades over the same slots. */
-function relativeVolume(series: AssetSeries, candles: Candle[], sessionOpen: number | undefined): number | null {
+/** Volume over [start, asOf] against what this asset usually trades over the same slots. CN slots compress the lunch break out (see cnSlot). */
+function relativeVolume(series: AssetSeries, candles: Candle[], sessionOpen: number | undefined, market: MarketId): number | null {
   const avg = series.avgSlotVol;
   if (!avg?.length || sessionOpen == null || !candles.length) return null;
   let actual = 0;
   let usual = 0;
   for (const c of candles) {
-    const slot = Math.floor((c.t - sessionOpen) / BAR);
+    const slot = market === 'cn' ? cnSlot(c.t, sessionOpen) : Math.floor((c.t - sessionOpen) / BAR);
     if (slot < 0 || slot >= avg.length) continue;
     actual += c.v;
     usual += avg[slot];
@@ -374,6 +383,13 @@ export function readZone(slice: Candle[], series: AssetSeries, dir: Dir, market:
 const fmtPct = (v: number | null | undefined, d = 2) =>
   v == null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}%`;
 
+/** Yuan as 万 / 亿, for fund-flow notes. */
+const fmtWan = (v: number) => {
+  const a = Math.abs(v);
+  if (a >= 1e8) return `${v < 0 ? '−' : ''}${(a / 1e8).toFixed(2)}亿`;
+  return `${v < 0 ? '−' : ''}${(a / 1e4).toFixed(0)}万`;
+};
+
 interface Raw {
   series: AssetSeries;
   slice: Slice;
@@ -410,7 +426,7 @@ export function buildFlow(data: MarketData, windowId: WindowId, opts: { symbols?
       const b = series.oi[series.oi.length - 1].oi;
       if (a && a > 0) oiChangePct = pctOf(b, a);
     }
-    const rvol = data.market === 'us' ? relativeVolume(series, slice.candles, data.session?.open) : null;
+    const rvol = data.market === 'us' || data.market === 'cn' ? relativeVolume(series, slice.candles, data.session?.open, data.market) : null;
     let takerBuyShare: number | null = null;
     const vol = slice.candles.reduce((s, c) => s + c.v, 0);
     // Taker split over the bars that carry it, when they cover most of the window.
@@ -440,6 +456,9 @@ export function buildFlow(data: MarketData, windowId: WindowId, opts: { symbols?
   const bench = raws.find(r => r.series.symbol === data.benchmark) ?? null;
   const calPuts = raws.map(r => cpRatio(r.series)).filter((x): x is number => x != null);
   const cpMedian = calPuts.length >= 5 ? median(calPuts) : null;
+  // CN: the board median of today's net main-force inflow, for check 3.
+  const ffList = raws.map(r => r.series.netInflow ?? null).filter((x): x is number => x != null);
+  const ffMedian = ffList.length >= 5 ? median(ffList) : null;
 
   const assets: FlowAsset[] = raws.map(r => {
     const { series, slice } = r;
@@ -472,12 +491,19 @@ export function buildFlow(data: MarketData, windowId: WindowId, opts: { symbols?
       pass: r.confirmPct == null ? null : sign(r.confirmPct, 1e-6) !== 0 && (r.confirmPct > 0) === (dir === 'bullish'),
       note: r.confirmPct == null ? 'not enough bars yet' : `${fmtPct(r.confirmPct)} ${confirmWin.scope}`,
     });
-    // 3. Aggressor / options flow
+    // 3. Aggressor / options flow (US) or main-force fund flow (CN)
     if (data.market === 'crypto') {
       checks.push({
         id: 'flow', label: dir === 'bullish' ? 'Aggressive buyers lead' : 'Aggressive sellers lead',
         pass: r.takerBuyShare == null ? null : dir === 'bullish' ? r.takerBuyShare > 0.5 : r.takerBuyShare < 0.5,
         note: r.takerBuyShare == null ? 'this venue does not report taker volume' : `${(r.takerBuyShare * 100).toFixed(1)}% of volume was market buys`,
+      });
+    } else if (data.market === 'cn') {
+      const ff = series.netInflow ?? null;
+      checks.push({
+        id: 'flow', label: 'Main-force money flows the same way',
+        pass: ff == null || ffMedian == null ? null : dir === 'bullish' ? ff > ffMedian : ff < ffMedian,
+        note: ff == null ? 'no fund-flow data for this name' : ffMedian == null ? 'too few names with fund-flow data to compare' : `main-force net inflow ${fmtWan(ff)} against a board median of ${fmtWan(ffMedian)}`,
       });
     } else {
       checks.push({
@@ -523,6 +549,7 @@ export function buildFlow(data: MarketData, windowId: WindowId, opts: { symbols?
       funding: series.funding ?? null,
       oiValue: series.oiUsd ?? null,
       callPutRatio: cp,
+      netInflow: series.netInflow ?? null,
       checks,
       checksHeld: held,
       checksCounted: counted.length,
@@ -560,7 +587,7 @@ export function buildFlow(data: MarketData, windowId: WindowId, opts: { symbols?
     window: win,
     asOf: data.asOf,
     start,
-    end: data.market === 'us' && data.session ? Math.max(data.session.close, data.asOf) : data.asOf,
+    end: (data.market === 'us' || data.market === 'cn') && data.session ? Math.max(data.session.close, data.asOf) : data.asOf,
     source: data.source,
     live: data.live,
     note: data.note,

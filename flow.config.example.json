@@ -29,5 +29,11 @@
     "count": 80,
     "refreshSeconds": 60,
     "exchange": "auto"
+  },
+  "cn": {
+    "enabled": true,
+    "refreshMinutes": 3,
+    "fundFlowMinutes": 30,
+    "concurrency": 6
   }
 }

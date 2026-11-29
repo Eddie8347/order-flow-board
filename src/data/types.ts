@@ -44,10 +44,13 @@ export interface AssetSeries {
   avgSlotVol?: number[];
   options?: OptionsBook | null;
   /** US: which list the name belongs to (the S&P 500, an index ETF, or a popular name outside the index). */
-  group?: 'sp500' | 'etf' | 'popular';
+  /** CN: which list the name belongs to (the CSI 300, or an index ETF). */
+  group?: 'sp500' | 'etf' | 'popular' | 'hs300';
+  /** CN: today's net main-force inflow, yuan (akshare fund flow). Null when not fetched. */
+  netInflow?: number | null;
 }
 
-export type MarketId = 'crypto' | 'us';
+export type MarketId = 'crypto' | 'us' | 'cn';
 
 export interface MarketData {
   market: MarketId;
