@@ -1,8 +1,9 @@
 import type { AssetSeries, Candle, MarketData, OIPoint, StrikeRow } from './types';
 import { CRYPTO_ASSETS } from './universe';
-import { US_ETFS, US_POPULAR } from './sectors';
+import { CN_ETFS, US_ETFS, US_POPULAR } from './sectors';
 import sp500 from './sp500.json';
-import { BAR, floorTo, lastUsSession, MIN, nyTime, nyDate } from './time';
+import hs300 from './hs300.json';
+import { BAR, cnMarketOpen, floorTo, lastCnSession, lastUsSession, MIN, nyTime, nyDate, shTime, shDate } from './time';
 
 /**
  * A simulated market for when no live source answers (offline, a blocked
@@ -234,5 +235,105 @@ export function demoUs(now = Date.now()): MarketData {
   return {
     market: 'us', source: 'Demo session', live: marketOpen, marketOpen, note: 'simulated prices', asOf,
     session: { open: session.open, close: session.close }, sessionDate: session.date, benchmark: 'SPY', assets,
+  };
+}
+
+/** Every name on the demo A-share board: the index ETFs and the CSI 300. */
+export function demoCnNames(): Array<{ symbol: string; name: string; sector: string; group: 'hs300' | 'etf' }> {
+  return [
+    ...CN_ETFS.map(([symbol, name]) => ({ symbol, name, sector: 'etf', group: 'etf' as const })),
+    ...(hs300.members as Array<[string, string, string]>).map(([symbol, name, sector]) => ({ symbol, name, sector, group: 'hs300' as const })),
+  ];
+}
+
+// Illustrative prices for the biggest names (simulated, not quotes). The rest
+// get a deterministic pseudo-price from their code, like the US demo does.
+const CN_PRICES: Record<string, number> = {
+  '510300': 4.2, '510500': 6.1, '159915': 2.4, '600000': 10.6, '000001': 11.5, '600036': 38, '601318': 62,
+  '600519': 1450, '000858': 135, '002594': 260, '600900': 25, '601398': 7.2, '601939': 8.9, '600941': 108,
+  '601728': 7.5, '688981': 95, '600938': 16, '000002': 6.5, '601166': 21, '601888': 75, '600276': 205,
+  '300750': 240, '002475': 75, '002241': 38, '601633': 25, '000333': 52, '600690': 22, '601012': 28,
+};
+
+const CN_BETA: Record<string, number> = {
+  bank: 0.7, utilities: 0.6, food: 0.8, pharma: 0.9, telecom: 1, transport: 0.9, realestate: 0.9,
+  electronics: 1.4, computer: 1.4, defense: 1.3, powerequip: 1.3, autos: 1.2, nonferrous: 1.3,
+  chemicals: 1.1, machinery: 1.1, media: 1.2, coal: 1.1, petrochem: 1, steel: 1, etf: 1,
+};
+
+/** A-share bar timestamps skip the lunch break: bars 24–47 sit 13:00–15:00, not 11:30–13:30. */
+const cnBarTimes = (bars: Candle[], open: number): Candle[] =>
+  bars.map((c, i) => (i < 24 ? c : { ...c, t: open + (i + 18) * BAR })); // lunch 11:30–13:00 is 18 slots
+
+export function demoCn(now = Date.now()): MarketData {
+  const session = lastCnSession(now);
+  const asOf = Math.min(floorTo(now, MIN), session.close);
+  const slots = 48;
+  // Bars elapsed in the session, lunch break excluded.
+  const elapsed = (t: number) => {
+    if (t <= session.open) return 0;
+    const rel = Math.floor((t - session.open) / BAR);
+    if (rel <= 24) return rel;
+    if (rel <= 30) return 24;
+    return Math.min(48, rel - 6);
+  };
+  const done = Math.max(1, elapsed(asOf));
+  const mood = dayMood(`cn:${session.date}`);
+  const sectorMood = (id: string) => {
+    if (!mood.sectors.has(id)) mood.sectors.set(id, gauss(rng(hash(`${session.date}:${id}`))) * 0.8);
+    return mood.sectors.get(id)!;
+  };
+  const mr = rng(hash(`cncommon:${session.date}`));
+  const common = Array.from({ length: slots }, () => gauss(mr) * 0.0011 + mood.market * 0.00018);
+  const prevDates: number[] = [];
+  for (let back = 1, t = session.open; prevDates.length < 4 && back < 12; back++) {
+    const { date, weekday } = shDate(t - back * 1440 * MIN);
+    if (weekday === 0 || weekday === 6) continue;
+    prevDates.push(shTime(date, 9, 30));
+  }
+
+  const assets: AssetSeries[] = demoCnNames().map(({ symbol, name, sector, group }) => {
+    const r = rng(hash(`${symbol}:${session.date}`));
+    const ref = CN_PRICES[symbol] ?? Math.round(8 + rng(hash(symbol))() ** 2 * 300);
+    const beta = symbol === '510300' || symbol === '510500' || symbol === '159915' ? 1 : (CN_BETA[sector] ?? 1.1);
+    const vol = sector === 'etf' ? 0.0006 : 0.0011 * beta * (0.8 + r() * 0.5);
+    const baseVolume = (symbol === '510300' ? 9e7 : (6e6 / ref) * (0.5 + r())) * (symbol === '510300' ? 1 : 4);
+    const own = sector === 'etf' ? 0 : gauss(r) * 1.1 + sectorMood(sector) * 0.9;
+    const gap = (mood.market * 0.4 + own * 0.5) * vol * 3;
+    const prior: Candle[] = [];
+    let p = ref * (1 - gap * 2);
+    for (const open of [...prevDates].reverse()) {
+      const day = cnBarTimes(walk({ start: open, bars: slots, price: p, vol, r, baseVolume, volumeShape: i => uShape(i, slots), drift: () => gauss(r) * vol * 0.05 }), open);
+      prior.push(...day);
+      p = day[day.length - 1].c;
+    }
+    const prevClose = p;
+    const heavy = r() < 0.55 ? 1.5 : 0.75;
+    const today = cnBarTimes(walk({
+      start: session.open, bars: done, price: prevClose * (1 + gap), vol, r,
+      baseVolume: baseVolume * heavy, volumeShape: i => uShape(i, slots),
+      drift: i => (sector === 'etf' ? common[i] * beta * 0.9 : common[i] * beta) + own * vol * 0.1,
+    }), session.open);
+    const avgSlotVol = Array.from({ length: slots }, (_, slot) => {
+      let s = 0;
+      let n = 0;
+      for (let d = 0; d < prevDates.length; d++) { const c = prior[d * slots + slot]; if (c) { s += c.v; n++; } }
+      return n ? s / n : 0;
+    });
+    const spot = today[today.length - 1].c;
+    // Simulated main-force net inflow, same sign as the day's move (demo only).
+    const move = spot / prevClose - 1;
+    const netInflow = Math.round(move * (2e8 + r() * 5e8));
+    const prevSession = prior.slice(-slots);
+    return {
+      symbol, name, sector, group,
+      candles: [...prevSession, ...today].map(({ tb: _tb, ...c }) => c),
+      prevClose, avgSlotVol, options: null, netInflow,
+    };
+  });
+  const marketOpen = cnMarketOpen(now, session.date);
+  return {
+    market: 'cn', source: 'Demo session', live: marketOpen, marketOpen, note: 'simulated prices', asOf,
+    session: { open: session.open, close: session.close }, sessionDate: session.date, benchmark: '510300', assets,
   };
 }

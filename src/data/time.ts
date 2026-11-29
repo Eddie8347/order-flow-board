@@ -78,4 +78,71 @@ export function nextUsOpenCheck(at: number): number {
 
 export const usSessionOf = (date: string) => ({ open: nyTime(date, 9, 30), close: nyTime(date, 16, 0) });
 
+/** Epoch ms of a wall-clock time on a Shanghai date (YYYY-MM-DD). */
+export function shTime(date: string, hour: number, minute: number): number {
+  const guess = Date.parse(`${date}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00Z`);
+  const offset = zoneOffsetMinutes(guess, 'Asia/Shanghai');
+  return guess - offset * MIN;
+}
+
+/** Shanghai calendar date (YYYY-MM-DD) and weekday (0 Sun) at a moment. */
+export function shDate(at: number): { date: string; weekday: number } {
+  const offset = zoneOffsetMinutes(at, 'Asia/Shanghai');
+  const d = new Date(at + offset * MIN);
+  return { date: d.toISOString().slice(0, 10), weekday: d.getUTCDay() };
+}
+
+/** A-share sessions: 09:30–11:30 and 13:00–15:00 Shanghai, weekdays. */
+export const CN_SESSION_SLOTS = 48; // 24 morning + 24 afternoon 5-minute bars
+export const cnSessionOf = (date: string) => ({ open: shTime(date, 9, 30), close: shTime(date, 15, 0) });
+export const cnMorningOf = (date: string) => ({ open: shTime(date, 9, 30), close: shTime(date, 11, 30) });
+export const cnAfternoonOf = (date: string) => ({ open: shTime(date, 13, 0), close: shTime(date, 15, 0) });
+
+/** True while the A-share market is in a trading session (the lunch break excluded). */
+export function cnMarketOpen(now: number, sessionDate: string): boolean {
+  if (shDate(now).date !== sessionDate) return false;
+  const m = cnMorningOf(sessionDate);
+  const a = cnAfternoonOf(sessionDate);
+  return (now >= m.open && now < m.close) || (now >= a.open && now < a.close);
+}
+
+/** The most recent A-share session that has opened by `at`. Holidays are not known here. */
+export function lastCnSession(at: number): { date: string; open: number; close: number } {
+  for (let back = 0; back < 10; back++) {
+    const { date, weekday } = shDate(at - back * 1440 * MIN);
+    if (weekday === 0 || weekday === 6) continue;
+    const open = shTime(date, 9, 30);
+    if (open > at) continue;
+    return { date, open, close: shTime(date, 15, 0) };
+  }
+  throw new Error('no session found');
+}
+
+/** The next weekday at 09:36 Shanghai time after `at`: a few minutes past the open. */
+export function nextCnOpenCheck(at: number): number {
+  const today = shDate(at).date;
+  for (let d = 0; d <= 7; d++) {
+    const date = new Date(Date.parse(`${today}T12:00:00Z`) + d * 86_400_000).toISOString().slice(0, 10);
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    const t = shTime(date, 9, 36);
+    if (t > at) return t;
+  }
+  return at + 24 * 60 * MIN;
+}
+
+/**
+ * A 5-minute bar's slot in the A-share session, 0–47, with the lunch break
+ * compressed out: morning bars 0–23, afternoon bars 24–47. Bars outside the
+ * sessions return -1. `t` is the bar's start, `sessionOpen` 09:30 Shanghai.
+ */
+export function cnSlot(t: number, sessionOpen: number): number {
+  const rel = Math.floor((t - sessionOpen) / BAR);
+  if (rel < 0) return -1;
+  if (rel < 24) return rel; // 09:30–11:30
+  if (rel < 42) return -1; // lunch 11:30–13:00 (18 slots)
+  if (rel < 66) return rel - 18; // 13:00–15:00 → 24–47
+  return -1;
+}
+
 export const floorTo = (t: number, step: number) => Math.floor(t / step) * step;

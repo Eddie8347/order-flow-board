@@ -47,11 +47,11 @@ const query = params => {
   return s ? `?${s}` : '';
 };
 
-const market = z.enum(['us', 'crypto']).describe('"us" for US stocks (S&P 500), "crypto" for crypto perpetual futures');
+const market = z.enum(['us', 'cn', 'crypto']).describe('"us" for US stocks (S&P 500), "cn" for A-shares (CSI 300), "crypto" for crypto perpetual futures');
 const windowArg = z.enum(['day', '1h', '15m', '24h', '4h']).optional()
-  .describe('Time window. US: day (since the previous close), 1h, 15m. Crypto: 24h, 4h, 1h. Default: day for US, 24h for crypto.');
-const universe = z.enum(['top50', 'top100', 'sp500', 'all', 'top20', 'top40', 'top80']).optional()
-  .describe('Which names. US: top50, top100 (most traded today), sp500, all (adds popular non-S&P names). Crypto: top20, top40, top80. Default: sp500 / top40.');
+  .describe('Time window. US and A-shares: day (since the previous close), 1h, 15m. Crypto: 24h, 4h, 1h. Default: day for stocks, 24h for crypto.');
+const universe = z.enum(['top50', 'top100', 'sp500', 'hs300', 'all', 'top20', 'top40', 'top80']).optional()
+  .describe('Which names. US: top50, top100 (most traded today), sp500, all (adds popular non-S&P names). A-shares: top50, top100, hs300, all. Crypto: top20, top40, top80. Default: sp500 / hs300 / top40.');
 
 const server = new McpServer({ name: 'global-order-flow', version: '2.0.0' });
 
@@ -67,7 +67,7 @@ server.registerTool('get_market_board', {
 
 server.registerTool('find_setups', {
   title: 'Find setups on the board',
-  description: 'Filter the board, strongest first. Example: bullish US stocks with fresh buying and at least 4 of 5 conviction checks. Build-up codes: crypto LONG_BUILD, SHORT_COVER, SHORT_BUILD, LONG_UNWIND; US ACCUMULATION (bought on heavy volume), DRIFT_UP, DISTRIBUTION (sold on heavy volume), DRIFT_DOWN.',
+  description: 'Filter the board, strongest first. Example: bullish US stocks with fresh buying and at least 4 of 5 conviction checks. Build-up codes: crypto LONG_BUILD, SHORT_COVER, SHORT_BUILD, LONG_UNWIND; stocks ACCUMULATION (bought on heavy volume), DRIFT_UP, DISTRIBUTION (sold on heavy volume), DRIFT_DOWN. A-shares have no single-stock option walls; support and resistance come from volume shelves, and the fifth conviction check is main-force net inflow.',
   inputSchema: {
     market,
     window: windowArg,
@@ -86,10 +86,14 @@ server.registerTool('find_setups', {
   const b = r.body;
   const rows = (b.results ?? []).map(a => {
     const lv = `support ${a.support?.price ?? 'n/a'}, resistance ${a.resistance?.price ?? 'n/a'}`;
-    const extra = a.openInterestChangePct != null ? `OI ${a.openInterestChangePct}%` : a.relativeVolume != null ? `RVOL ${a.relativeVolume}x` : '';
+    const extra = [
+      a.openInterestChangePct != null ? `OI ${a.openInterestChangePct}%` : null,
+      a.relativeVolume != null ? `RVOL ${a.relativeVolume}x` : null,
+      a.netInflowYuan != null ? `net inflow ¥${(a.netInflowYuan / 1e8).toFixed(2)}亿` : null,
+    ].filter(Boolean).join(' · ');
     return `${a.symbol} (${a.sector}) ${a.changePct > 0 ? '+' : ''}${a.changePct}% · ${a.buildUp.label} · ${a.conviction.held}/${a.conviction.counted} checks · ${extra} · ${lv}`;
   });
-  return text(`${rows.length} match${rows.length === 1 ? '' : 'es'} on the ${m === 'us' ? 'US' : 'crypto'} board (${b.window} window, as of ${b.asOf}${b.marketOpen === false ? ', market closed' : ''}):\n${rows.join('\n') || 'none'}\n\nReadings for information only, not investment advice.`);
+  return text(`${rows.length} match${rows.length === 1 ? '' : 'es'} on the ${m === 'us' ? 'US' : m === 'cn' ? 'A-share' : 'crypto'} board (${b.window} window, as of ${b.asOf}${b.marketOpen === false ? ', market closed' : ''}):\n${rows.join('\n') || 'none'}\n\nReadings for information only, not investment advice.`);
 });
 
 server.registerTool('get_symbol', {
@@ -104,7 +108,7 @@ server.registerTool('get_symbol', {
 
 server.registerTool('get_status', {
   title: 'Is the board running?',
-  description: 'Whether the board is running, which markets are loaded, if the US market is open, and when data last refreshed.',
+  description: 'Whether the board is running, which markets are loaded, if the US or A-share market is open, and when data last refreshed.',
   inputSchema: {},
   annotations: { readOnlyHint: true },
 }, async () => {
