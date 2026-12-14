@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { MarketData, MarketId } from '../src/data/types';
-import { demoCrypto, demoUs } from '../src/data/demo';
+import { demoCn, demoCrypto, demoUs } from '../src/data/demo';
 import { buildFlow, type Flow, type WindowId } from '../src/model/flow';
 import { selectUniverse, universeDef, type UniverseId } from '../src/model/universe';
 import type { FlowConfig } from './config';
+import { CnEngine, type CnStatus } from './cn/engine';
 import { CryptoEngine } from './crypto/engine';
 import { UsEngine, type UsStatus } from './us/engine';
 import type { CryptoStatus } from './crypto/engine';
@@ -32,6 +33,8 @@ export interface MarketStatus {
   lastRefresh?: number | null;
   nextRefresh?: number | null;
   optionsLoaded?: number;
+  /** How many names have today's main-force net inflow (A-shares only). */
+  fundFlowLoaded?: number;
 }
 
 const DEMO_TICK = 30_000;
@@ -39,6 +42,7 @@ const DEMO_TICK = 30_000;
 export class Store {
   readonly us: UsEngine | null = null;
   readonly crypto: CryptoEngine | null = null;
+  readonly cn: CnEngine | null = null;
   private files: Partial<Record<MarketId, MarketData>> = {};
   private flows = new Map<string, Flow>();
 
@@ -59,30 +63,42 @@ export class Store {
       if (cfg.crypto.enabled && !cfg.cryptoFile) {
         this.crypto = new CryptoEngine({ count: cfg.crypto.count, refreshSeconds: cfg.crypto.refreshSeconds, exchange: cfg.crypto.exchange, log });
       }
+      if (cfg.cn.enabled && !cfg.cnFile) {
+        this.cn = new CnEngine({
+          refreshMinutes: cfg.cn.refreshMinutes,
+          cacheFile: resolve(cfg.cacheDir, 'cn-session.json'),
+          concurrency: cfg.cn.concurrency,
+          fundFlowMinutes: cfg.cn.fundFlowMinutes,
+          log,
+        });
+      }
     }
-    for (const [market, file] of [['us', cfg.usFile], ['crypto', cfg.cryptoFile]] as const) {
+    for (const [market, file] of [['us', cfg.usFile], ['crypto', cfg.cryptoFile], ['cn', cfg.cnFile]] as const) {
       if (file) this.files[market] = JSON.parse(readFileSync(file, 'utf8')) as MarketData;
     }
   }
 
   async start() {
-    await Promise.all([this.us?.start(), this.crypto?.start().catch(e => this.log(`Crypto: ${e}`))]);
+    await Promise.all([this.us?.start(), this.crypto?.start().catch(e => this.log(`Crypto: ${e}`)), this.cn?.start().catch(e => this.log(`CN: ${e}`))]);
   }
 
   stop() {
     this.us?.stop();
     this.crypto?.stop();
+    this.cn?.stop();
   }
 
   snapshot(market: MarketId, now = Date.now()): MarketSnapshot {
-    if (market === 'us' ? !this.cfg.us.enabled : !this.cfg.crypto.enabled) {
-      return { data: null, version: 'off', status: { mode: 'off', phase: 'off', message: `the ${market === 'us' ? 'US' : 'crypto'} board is turned off in the settings` } };
+    const enabled = market === 'us' ? this.cfg.us.enabled : market === 'cn' ? this.cfg.cn.enabled : this.cfg.crypto.enabled;
+    if (!enabled) {
+      const which = market === 'us' ? 'US' : market === 'cn' ? 'A-share' : 'crypto';
+      return { data: null, version: 'off', status: { mode: 'off', phase: 'off', message: `the ${which} board is turned off in the settings` } };
     }
     const file = this.files[market];
     if (file) return { data: file, version: 'file', status: { mode: 'file', phase: 'ready', message: null, source: file.source, marketOpen: file.marketOpen, sessionDate: file.sessionDate } };
     if (this.cfg.demo) {
       const tick = Math.floor(now / DEMO_TICK) * DEMO_TICK;
-      const data = market === 'us' ? demoUs(tick) : demoCrypto(tick, 60);
+      const data = market === 'us' ? demoUs(tick) : market === 'cn' ? demoCn(tick) : demoCrypto(tick, 60);
       return { data, version: `demo-${tick}`, status: { mode: 'demo', phase: 'ready', message: 'demo mode (simulated prices)', source: data.source, marketOpen: data.marketOpen } };
     }
     if (market === 'us' && this.us) {
@@ -94,6 +110,12 @@ export class Store {
     if (market === 'crypto' && this.crypto) {
       const data = this.crypto.marketData();
       return { data, version: `crypto-${this.crypto.version}`, status: cryptoStatus(this.crypto.status) };
+    }
+    if (market === 'cn' && this.cn) {
+      // During the very first load (no saved session yet) the board waits for the whole list.
+      const firstLoad = this.cn.status.phase === 'loading' && !this.cn.status.fromCache;
+      const data = firstLoad ? null : this.cn.marketData(now);
+      return { data, version: `cn-${this.cn.version}`, status: cnStatus(this.cn.status, data) };
     }
     return { data: null, version: 'none', status: { mode: 'off', phase: 'off', message: 'no source' } };
   }
@@ -118,6 +140,14 @@ function usStatus(s: UsStatus, data: MarketData | null): MarketStatus {
   return {
     mode: 'live', phase: s.phase, message, loaded: s.loaded, total: s.total, marketOpen: data?.marketOpen ?? s.marketOpen,
     sessionDate: data?.sessionDate ?? s.sessionDate, source: data?.source ?? null, lastRefresh: s.lastRefresh, nextRefresh: s.nextRefresh, optionsLoaded: s.optionsLoaded,
+  };
+}
+
+function cnStatus(s: CnStatus, data: MarketData | null): MarketStatus {
+  const message = s.phase === 'loading' ? `loading the CSI 300: ${s.loaded} of ${s.total} names` : s.phase === 'error' ? s.lastError : null;
+  return {
+    mode: 'live', phase: s.phase, message, loaded: s.loaded, total: s.total, marketOpen: data?.marketOpen ?? s.marketOpen,
+    sessionDate: data?.sessionDate ?? s.sessionDate, source: data?.source ?? null, lastRefresh: s.lastRefresh, nextRefresh: s.nextRefresh, fundFlowLoaded: s.fundFlowLoaded,
   };
 }
 

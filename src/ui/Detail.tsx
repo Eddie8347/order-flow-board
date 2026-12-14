@@ -91,7 +91,8 @@ export function Detail({ flow, asset: a, onClose, timeZone }: Props) {
                 <dt>{m.statTaker}</dt><dd>{a.takerBuyShare == null ? '—' : fill(m.takerShare, { pct: (a.takerBuyShare * 100).toFixed(1) })}</dd>
               </> : <>
                 <dt>{m.statRvol}</dt><dd>{a.rvol == null ? '—' : `${a.rvol.toFixed(2)}×`}</dd>
-                <dt>{m.statCallPut}</dt><dd>{a.callPutRatio == null ? '—' : a.callPutRatio.toFixed(2)}</dd>
+                {a.callPutRatio != null && <><dt>{m.statCallPut}</dt><dd>{a.callPutRatio.toFixed(2)}</dd></>}
+                {a.netInflow != null && <><dt>{m.statNetInflow}</dt><dd>{netInflowText(a.netInflow)}</dd></>}
                 <dt>{m.statVolume}</dt><dd>{compact(a.candles.reduce((s, c) => s + c.v, 0))}</dd>
               </>}
               <dt>{m.statSupport}</dt><dd>{a.support ? <>{price(a.support.price)} <em>{signedPct(a.support.distancePct)}</em></> : '—'}</dd>
@@ -105,6 +106,13 @@ export function Detail({ flow, asset: a, onClose, timeZone }: Props) {
       </div>
     </div>
   );
+}
+
+/** Main-force net inflow in yuan, shown in 亿 (≥100m) or 万. */
+function netInflowText(v: number): string {
+  const sign = v > 0 ? '+' : v < 0 ? '−' : '';
+  const abs = Math.abs(v);
+  return abs >= 1e8 ? `${sign}¥${(abs / 1e8).toFixed(2)}亿` : `${sign}¥${(abs / 1e4).toFixed(0)}万`;
 }
 
 /** Keeps the rank and the check count bold, the way the English sentence did. */

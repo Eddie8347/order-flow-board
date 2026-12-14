@@ -236,15 +236,16 @@ While the board runs, these are open on `http://localhost:5199`:
 
 | Endpoint | What you get |
 |---|---|
-| `GET /api/health` | What's loaded, if the US market is open, when it last refreshed |
+| `GET /api/health` | What's loaded, if the US or A-share market is open, when it last refreshed |
 | `GET /api/flow/us` | The whole board: breadth, sectors, every name with side, build-up, checks, levels |
+| `GET /api/flow/cn` | Same for A-shares (CSI 300), with main-force net inflow instead of option walls |
 | `GET /api/flow/crypto?window=4h&universe=top20` | Same for crypto, with a window and list |
 | `GET /api/flow/us?side=bullish&minChecks=4&limit=10` | Filtered setups, strongest first |
 | `GET /api/flow/us?format=text` | The plain-text brief (what **Copy for AI** copies) |
 | `GET /api/flow/us/NVDA` | One name in full, with its 5-minute candles |
 | `GET /api/market/us` | The raw market data the board is drawn from |
 
-**Filters:** `window` (US: `day`, `1h`, `15m` · crypto: `24h`, `4h`, `1h`), `universe` (US: `top50`, `top100`, `sp500`, `all` · crypto: `top20`, `top40`, `top80`), `side` (`bullish`, `bearish`, `rangebound`), `minChecks` (0–5), `buildUp` (e.g. `LONG_BUILD,ACCUMULATION`), `fresh=true` (only moves with new money behind them), `sector`, `limit`. Add `&pretty` for readable JSON. `GET /api` lists everything.
+**Filters:** `window` (US and A-shares: `day`, `1h`, `15m` · crypto: `24h`, `4h`, `1h`), `universe` (US: `top50`, `top100`, `sp500`, `all` · A-shares: `top50`, `top100`, `hs300`, `all` · crypto: `top20`, `top40`, `top80`), `side` (`bullish`, `bearish`, `rangebound`), `minChecks` (0–5), `buildUp` (e.g. `LONG_BUILD,ACCUMULATION`), `fresh=true` (only moves with new money behind them), `sector`, `limit`. Add `&pretty` for readable JSON. `GET /api` lists everything.
 
 ## Where the data comes from
 
@@ -255,6 +256,10 @@ While the board runs, these are open on `http://localhost:5199`:
 | **US option walls** | Cboe delayed option quotes, expiries in the next 35 days | About once a day per stock (open interest only changes overnight) |
 | **Crypto** | **Binance**, or **Bybit** where Binance is blocked, or **Gate.io** where both are blocked (including the United States). It picks automatically. | Every minute |
 | **BTC & ETH option walls** | Deribit | On load |
+| **CSI 300 list** | The official CSI site, via [akshare](https://github.com/akfamily/akshare) (`index_stock_cons_csindex`), with a copy built in for offline use | Read on every start |
+| **A-share prices & volume** | Eastmoney 5-minute bars, via akshare (`stock_zh_a_hist_min_em`) through the Python bridge in `scripts/cn_fetch.py` | Every 3 minutes while the market is open (can be a few minutes behind) |
+| **A-share main-force flow** | THS fund flow, via akshare (`stock_fund_flow_individual_ths`) — one table fetch for the whole market | Every 30 minutes while the market is open |
+| **A-share sectors** | Shenwan level-1 (2021), mapped from [ChainKnowledgeGraph](https://github.com/liuhuanyong/ChainKnowledgeGraph) plus Eastmoney per-stock industry for newer names | Bundled in `src/data/hs300.json`; rebuild with `python3 scripts/build-hs300.py` after each index review (June and December) |
 
 Everything is fetched **by your own computer**, from public sources, without keys. These are free, unofficial sources: perfect for a personal dashboard, but not a licensed real-time feed. Check each provider's terms before using the data commercially.
 
@@ -270,10 +275,22 @@ Everything works out of the box. To change something, copy `flow.config.example.
 | `us.popular` | MSTR, TSM, ARM… | Extra US names outside the S&P 500 (the "All" list). Add your own |
 | `us.optionsTop` | `100` | Option walls for this many of the most-traded stocks (chains are big: SPY's is ~6 MB) |
 | `us.optionWalls` | `true` | `false` skips options entirely (volume shelves only) |
+| `cn.refreshMinutes` | `3` | Minutes between A-share refreshes while the market is open |
+| `cn.fundFlowMinutes` | `30` | Minutes between main-force fund-flow fetches (`0` turns fund flow off) |
+| `cn.concurrency` | `6` | How many A-share names to fetch at once |
 | `crypto.count` | `80` | How many perpetuals to load |
 | `crypto.exchange` | `auto` | Or pin one: `binance`, `bybit`, `gate` |
 
-Environment variables work too: `PORT=5200 npm start`, `FLOW_DEMO=1`, `FLOW_US=0` (crypto only), `FLOW_CRYPTO=0` (US only). The crypto coin list and sectors are in `src/data/universe.ts`.
+Environment variables work too: `PORT=5200 npm start`, `FLOW_DEMO=1`, `FLOW_US=0` (crypto only), `FLOW_CRYPTO=0` (US only), `FLOW_CN=0` (no A-shares). The crypto coin list and sectors are in `src/data/universe.ts`.
+
+### A-shares: what is different
+
+The A-share board (CSI 300) works the same way as the US board, with four differences:
+
+- **Sessions:** 09:30–11:30 and 13:00–15:00 Shanghai time, with the lunch break compressed out, so the day is 48 five-minute slots.
+- **No option walls:** A-shares have no single-stock options feed, so support and resistance come from volume shelves (where the most shares traded over the last sessions), like the US board's fallback.
+- **Main-force net inflow:** the fifth conviction check is not call/put volume but today's main-force net inflow (主力资金净流入) against the board median. It is also shown on each name's detail card and in the API as `netInflowYuan`.
+- **Needs Python + akshare:** bars and fund flow come through `scripts/cn_fetch.py` (`pip install akshare`). If Python or akshare is missing, the A-share board reports the error and the other two boards keep working.
 
 ## All commands
 

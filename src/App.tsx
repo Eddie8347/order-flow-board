@@ -23,7 +23,8 @@ const write = (key: string, value: string) => { try { localStorage.setItem(key, 
 
 function initial() {
   const q = new URLSearchParams(location.search);
-  const market: MarketId = (q.get('m') ?? read('gof.market')) === 'crypto' ? 'crypto' : 'us';
+  const m0 = q.get('m') ?? read('gof.market');
+  const market: MarketId = m0 === 'crypto' ? 'crypto' : m0 === 'cn' ? 'cn' : 'us';
   const win = q.get('w') ?? read(`gof.window.${market}`);
   const uni = q.get('u') ?? read(`gof.universe.${market}`);
   const t = q.get('theme') ?? read('gof.theme');
@@ -105,11 +106,11 @@ export function App() {
     return buildFlow(state.data, windowId, { symbols: selectUniverse(state.data, universe) });
   }, [state.data, windowId, universe]);
 
-  const timeZone = market === 'us' ? 'America/New_York' : undefined;
+  const timeZone = market === 'us' ? 'America/New_York' : market === 'cn' ? 'Asia/Shanghai' : undefined;
   const pinnedAsset = flow && pinned ? flow.assets.find(a => a.symbol === pinned) ?? null : null;
 
   const pickSymbol = useCallback((symbol: string) => {
-    if (flow && !flow.assets.some(a => a.symbol === symbol)) setUniverse(market === 'us' ? 'all' : 'top80');
+    if (flow && !flow.assets.some(a => a.symbol === symbol)) setUniverse(market === 'crypto' ? 'top80' : 'all');
     setPinned(symbol);
   }, [flow, market]);
 
@@ -160,7 +161,7 @@ export function App() {
     }
   }, [flow, market, universe, state.data, m]);
 
-  const marketLong = pick(market === 'us' ? 'US stocks' : 'Crypto perpetual futures', market === 'us' ? m.markets.usLong : m.markets.cryptoLong, lang);
+  const marketLong = pick(market === 'us' ? 'US stocks' : market === 'cn' ? 'A-share stocks (CSI 300)' : 'Crypto perpetual futures', market === 'us' ? m.markets.usLong : market === 'cn' ? m.markets.cnLong : m.markets.cryptoLong, lang);
   const universeLabel = pick(universeDef(market, universe).label, m.universes[universe].label, lang);
   const sessionLabel = state.data?.sessionDate ? dayLabel(Date.parse(`${state.data.sessionDate}T16:00:00Z`), 'UTC', lang) : flow ? dayLabel(flow.asOf, timeZone, lang) : '';
   const zone = zoneName(timeZone);
@@ -176,6 +177,7 @@ export function App() {
           <div className="controls">
             <Segmented value={market} options={[
               { value: 'us' as const, label: pick('US Stocks', m.markets.us, lang) },
+              { value: 'cn' as const, label: pick('A-Shares', m.markets.cn, lang) },
               { value: 'crypto' as const, label: pick('Crypto', m.markets.crypto, lang) },
             ]} onChange={switchMarket} strong />
             <Segmented value={windowId} options={WINDOWS[market].map(w => ({ value: w.id, label: pick(w.label, m.windows[w.id].label, lang), title: pick(w.scope, m.windows[w.id].scope, lang) }))} onChange={v => setWindowId(v)} />
@@ -217,10 +219,10 @@ export function App() {
 
         <footer className="foot">
           <p>
-            <b>{m.footerHowTitle}</b> {m.footerHow} {market === 'crypto' ? m.footerHowCrypto : m.footerHowStocks}
+            <b>{m.footerHowTitle}</b> {m.footerHow} {market === 'crypto' ? m.footerHowCrypto : market === 'cn' ? m.footerHowCn : m.footerHowStocks}
           </p>
           <p className="muted">
-            {m.footerData} {market === 'crypto' ? m.footerDataCrypto : m.footerDataStocks} {m.footerDisclaimer}
+            {m.footerData} {market === 'crypto' ? m.footerDataCrypto : market === 'cn' ? m.footerDataCn : m.footerDataStocks} {m.footerDisclaimer}
             {' '}{m.footerOss} <a href={BRAND.repoUrl} target="_blank" rel="noreferrer">{BRAND.repoUrl.replace('https://', '')}</a>.
             {' '}{m.footerInspiredBefore} <a href="https://github.com/MrChartist/order-flow" target="_blank" rel="noreferrer">Order Flow</a>{m.footerInspiredAfter}
           </p>
@@ -237,7 +239,7 @@ function StatusBar({ market, state, now, timeZone }: { market: MarketId; state: 
   const { lang, m } = useI18n();
   if (state.fallback) {
     const msg = state.via === 'demo' && state.fallback === 'no local server'
-      ? <>{m.demoNoServerLead}<b>{m.demoTitle}</b>{m.demoNoServerMid}{market === 'us' ? m.demoNoServerUs : m.demoNoServerCrypto}{m.demoNoServerTail}<code>npm start</code>{m.demoNoServerEnd}</>
+      ? <>{m.demoNoServerLead}<b>{m.demoTitle}</b>{m.demoNoServerMid}{market === 'us' ? m.demoNoServerUs : market === 'cn' ? m.demoNoServerCn : m.demoNoServerCrypto}{m.demoNoServerTail}<code>npm start</code>{m.demoNoServerEnd}</>
       : state.fallback === 'demo requested'
         ? <>{m.demoAskedLead}<b>{m.demoTitle}</b>{m.demoAskedMid}<code>?demo</code>{m.demoAskedEnd}</>
         : <>{m.demoFailLead}<b>{m.demoTitle}</b>{m.demoFailMid}{explainReason(state.fallback, m, lang)}{m.demoFailEnd}</>;
@@ -251,7 +253,7 @@ function StatusBar({ market, state, now, timeZone }: { market: MarketId; state: 
   const ago = state.updatedAt ? Math.max(0, Math.round((now - (state.status?.lastRefresh ?? state.updatedAt)) / 60_000)) : null;
   const updated = ago == null ? '' : ago < 1 ? m.updatedNow : fill(m.updatedMin, { min: ago });
   const zone = zoneName(timeZone);
-  if (market === 'us') {
+  if (market === 'us' || market === 'cn') {
     const open = d.marketOpen;
     const date = d.sessionDate ? dayLabel(Date.parse(`${d.sessionDate}T16:00:00Z`), 'UTC', lang) : '';
     const bars = fill(m.barsTo, { time: clock(d.asOf, timeZone), zone });
@@ -260,7 +262,7 @@ function StatusBar({ market, state, now, timeZone }: { market: MarketId; state: 
         <span className="dot" />
         {open ? <b>{m.marketOpen}</b> : <b>{m.marketClosed}</b>}
         <span>{fill(m.sessionLine, { state: open ? m.liveSession : m.lastSession, date, bars })}</span>
-        <span className="muted">{fill(m.namesMeta, { count: d.assets.length, updated })}{state.status?.optionsLoaded ? ` · ${fill(m.optionWalls, { count: state.status.optionsLoaded })}` : ''}</span>
+        <span className="muted">{fill(m.namesMeta, { count: d.assets.length, updated })}{market === 'us' && state.status?.optionsLoaded ? ` · ${fill(m.optionWalls, { count: state.status.optionsLoaded })}` : ''}</span>
       </div>
     );
   }
@@ -282,7 +284,7 @@ function Loading({ market, state }: { market: MarketId; state: MarketState }) {
     <div className="loading">
       {s?.phase === 'loading' && s.total ? (
         <>
-          <p className="big">{m.loadingSp}</p>
+          <p className="big">{market === 'cn' ? m.loadingCn : m.loadingSp}</p>
           <div className="progress"><i style={{ width: `${(share * 100).toFixed(1)}%` }} /></div>
           <p>{fill(m.loadingProgress, { loaded: s.loaded ?? 0, total: s.total })}</p>
         </>

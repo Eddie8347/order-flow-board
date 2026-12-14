@@ -10,6 +10,7 @@ import type { Store } from './store';
  *
  *   GET /api/health                         is it running, what is loaded
  *   GET /api/flow/us                        the whole US board
+ *   GET /api/flow/cn                        the whole A-share board (CSI 300)
  *   GET /api/flow/us?side=bullish&minChecks=4&limit=10    filtered setups
  *   GET /api/flow/us?format=text            a plain-text brief for an AI chat
  *   GET /api/flow/us/NVDA                   one name, with its 5-minute candles
@@ -24,7 +25,7 @@ export interface ApiResponse {
 
 export const VERSION = '2.0.0';
 
-const isMarket = (m: string): m is MarketId => m === 'us' || m === 'crypto';
+const isMarket = (m: string): m is MarketId => m === 'us' || m === 'crypto' || m === 'cn';
 
 function error(status: number, message: string, extra: Record<string, unknown> = {}): ApiResponse {
   return { status, body: { error: message, ...extra } };
@@ -46,15 +47,15 @@ export function handleApi(path: string, query: URLSearchParams, store: Store, if
         version: VERSION,
         endpoints: {
           '/api/health': 'what is loaded and when it last refreshed',
-          '/api/flow/{us|crypto}': 'the board: sectors, every name with its side, build-up, checks and levels',
+          '/api/flow/{us|cn|crypto}': 'the board: sectors, every name with its side, build-up, checks and levels',
           '/api/flow/{market}?side=bullish&minChecks=4&limit=10': 'filtered setups (also: buildUp, sector, fresh=true)',
           '/api/flow/{market}?format=text': 'a plain-text brief to paste into an AI chat',
           '/api/flow/{market}/{SYMBOL}': 'one name in full, with 5-minute candles',
           '/api/market/{market}': 'the raw market file the board is drawn from',
         },
         parameters: {
-          window: { us: WINDOWS.us.map(w => w.id), crypto: WINDOWS.crypto.map(w => w.id) },
-          universe: { us: UNIVERSES.us.map(u => u.id), crypto: UNIVERSES.crypto.map(u => u.id) },
+          window: { us: WINDOWS.us.map(w => w.id), cn: WINDOWS.cn.map(w => w.id), crypto: WINDOWS.crypto.map(w => w.id) },
+          universe: { us: UNIVERSES.us.map(u => u.id), cn: UNIVERSES.cn.map(u => u.id), crypto: UNIVERSES.crypto.map(u => u.id) },
           side: ['bullish', 'bearish', 'rangebound'],
           buildUp: Object.keys(BUILDUPS),
         },
@@ -64,12 +65,13 @@ export function handleApi(path: string, query: URLSearchParams, store: Store, if
 
   if (parts[0] === 'health') {
     const us = store.snapshot('us');
+    const cn = store.snapshot('cn');
     const crypto = store.snapshot('crypto');
-    return { status: 200, body: { ok: true, version: VERSION, time: new Date().toISOString(), markets: { us: { ...us.status, names: us.data?.assets.length ?? 0 }, crypto: { ...crypto.status, names: crypto.data?.assets.length ?? 0 } } } };
+    return { status: 200, body: { ok: true, version: VERSION, time: new Date().toISOString(), markets: { us: { ...us.status, names: us.data?.assets.length ?? 0 }, cn: { ...cn.status, names: cn.data?.assets.length ?? 0 }, crypto: { ...crypto.status, names: crypto.data?.assets.length ?? 0 } } } };
   }
 
   const market = parts[1];
-  if ((parts[0] === 'market' || parts[0] === 'flow') && (!market || !isMarket(market))) return error(404, 'use /us or /crypto, e.g. /api/flow/us');
+  if ((parts[0] === 'market' || parts[0] === 'flow') && (!market || !isMarket(market))) return error(404, 'use /us, /cn or /crypto, e.g. /api/flow/cn');
 
   if (parts[0] === 'market' && market && isMarket(market)) {
     const snap = store.snapshot(market);

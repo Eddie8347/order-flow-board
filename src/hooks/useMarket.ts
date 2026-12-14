@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MarketData, MarketId } from '../data/types';
 import { loadCrypto, type CryptoFeed } from '../data/crypto';
-import { demoCrypto, demoUs } from '../data/demo';
+import { demoCn, demoCrypto, demoUs } from '../data/demo';
 
 /** What the local server says about a market (loading progress, market hours, …). */
 export interface ServerStatus {
@@ -28,7 +28,7 @@ export interface MarketState {
 }
 
 const POLL_LOADING = 2_500;
-const POLL_READY: Record<MarketId, number> = { crypto: 30_000, us: 60_000 };
+const POLL_READY: Record<MarketId, number> = { crypto: 30_000, us: 60_000, cn: 60_000 };
 const DIRECT_REFRESH = 60_000;
 const DEMO_TICK = 30_000;
 const DIRECT_COUNT = 80;
@@ -59,7 +59,7 @@ export function useMarket(market: MarketId): MarketState {
 
     const demo = (reason: string) => {
       if (cancelled) return;
-      const make = () => (market === 'crypto' ? demoCrypto(Date.now(), 60) : demoUs(Date.now()));
+      const make = () => (market === 'crypto' ? demoCrypto(Date.now(), 60) : market === 'cn' ? demoCn(Date.now()) : demoUs(Date.now()));
       setState({ data: make(), via: 'demo', status: null, fallback: reason, updatedAt: Date.now() });
       const tick = () => {
         setState(s => ({ ...s, data: make(), updatedAt: Date.now() }));

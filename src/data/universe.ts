@@ -1,4 +1,4 @@
-import { US_SECTORS } from './sectors';
+import { CN_SECTORS, US_SECTORS } from './sectors';
 /**
  * Who is on each board and which sector they belong to.
  *
@@ -130,5 +130,5 @@ export const THOUSAND_X = new Set(['PEPE', 'SHIB', 'BONK', 'FLOKI', 'SATS', 'RAT
 /** Perps that are not a directional asset: stablecoins and wrapped duplicates. */
 export const CRYPTO_EXCLUDE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BTCDOM', 'DEFI', 'USDE', 'WBTC', 'WBETH', 'BUSD']);
 
-export const sectorLabel = (market: 'crypto' | 'us', id: string): string =>
-  (market === 'crypto' ? CRYPTO_SECTORS : US_SECTORS).find(s => s.id === id)?.label ?? 'Other';
+export const sectorLabel = (market: 'crypto' | 'us' | 'cn', id: string): string =>
+  (market === 'crypto' ? CRYPTO_SECTORS : market === 'cn' ? CN_SECTORS : US_SECTORS).find(s => s.id === id)?.label ?? 'Other';

@@ -40,6 +40,7 @@ export function assetJson(a: FlowAsset, withCandles = false) {
     takerBuyPct: a.takerBuyShare == null ? null : round(a.takerBuyShare * 100, 1),
     relativeVolume: round(a.rvol),
     callPutVolumeRatio: round(a.callPutRatio),
+    netInflowYuan: a.netInflow == null ? null : Math.round(a.netInflow),
     isBenchmark: a.isBenchmark,
     ...(withCandles ? { candles: a.candles.map(c => [c.t, roundPrice(c.o), roundPrice(c.h), roundPrice(c.l), roundPrice(c.c), Math.round(c.v)]) } : {}),
   };
@@ -94,6 +95,7 @@ export function boardJson(flow: Flow, meta: BoardMeta, filters: Filters = {}) {
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? 'n/a' : `${v > 0 ? '+' : ''}${v.toFixed(d)}%`);
 const px = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? 'n/a' : `${+v.toPrecision(6)}`);
+const wan = (v: number) => Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(2)}亿` : `${(v / 1e4).toFixed(0)}万`;
 
 function line(a: FlowAsset): string {
   const lv = `S ${a.support ? px(a.support.price) : 'n/a'} / R ${a.resistance ? px(a.resistance.price) : 'n/a'}`;
@@ -105,7 +107,7 @@ function line(a: FlowAsset): string {
 export function boardText(flow: Flow, meta: BoardMeta, top = 10): string {
   const out: string[] = [];
   const when = new Date(flow.asOf).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  out.push(`GLOBAL ORDER FLOW: ${flow.market === 'us' ? 'US STOCKS' : 'CRYPTO PERPETUALS'} (${meta.universe}, ${flow.window.label} window, ${flow.window.scope})`);
+  out.push(`GLOBAL ORDER FLOW: ${flow.market === 'us' ? 'US STOCKS' : flow.market === 'cn' ? 'A-SHARE STOCKS (CSI 300)' : 'CRYPTO PERPETUALS'} (${meta.universe}, ${flow.window.label} window, ${flow.window.scope})`);
   out.push(`As of ${when}${meta.marketOpen === false ? ' (market closed: last session)' : ''}. Source: ${flow.source}.`);
   out.push(`Breadth: ${flow.bullish.length} bullish, ${flow.rangebound.length} flat, ${flow.bearish.length} bearish of ${flow.assets.length}. Benchmark ${flow.benchmark?.symbol ?? 'n/a'} ${pct(flow.benchmark?.changePct)}.`);
   out.push('');
@@ -121,7 +123,9 @@ export function boardText(flow: Flow, meta: BoardMeta, top = 10): string {
   out.push('');
   out.push(flow.market === 'crypto'
     ? 'Key: build-up reads price against open interest (long build-up = price up + OI up; short covering = up + OI down; short build-up = down + OI up; long unwinding = down + OI down). S/R = support/resistance from option walls (BTC, ETH) or volume shelves.'
-    : 'Key: build-up reads price against relative volume (RVOL = volume vs its usual pace for the time of day). S/R = put wall / call wall from listed option open interest, or volume shelves. Checks: participation, shorter window agrees, options or aggressor flow, benchmark agrees, sector agrees.');
+    : flow.market === 'cn'
+      ? 'Key: build-up reads price against relative volume (RVOL = volume vs its usual pace for the time of day). S/R = volume shelves from the last two sessions (A-shares have no single-stock option walls on this board). Checks: participation, shorter window agrees, main-force fund flow, benchmark agrees, sector agrees.'
+      : 'Key: build-up reads price against relative volume (RVOL = volume vs its usual pace for the time of day). S/R = put wall / call wall from listed option open interest, or volume shelves. Checks: participation, shorter window agrees, options or aggressor flow, benchmark agrees, sector agrees.');
   out.push('Readings for information only, not investment advice.');
   return out.join('\n');
 }
@@ -134,6 +138,6 @@ export function assetText(a: FlowAsset, flow: Flow): string {
   out.push(`Support: ${a.support ? `${px(a.support.price)} (${pct(a.support.distancePct)}, ${a.support.kind === 'options' ? 'put wall' : 'volume shelf'})` : 'n/a'}. Resistance: ${a.resistance ? `${px(a.resistance.price)} (${pct(a.resistance.distancePct)}, ${a.resistance.kind === 'options' ? 'call wall' : 'volume shelf'})` : 'n/a'}.`);
   if (a.zone) out.push(`Zone where participation was added: ${px(a.zone.low)} to ${px(a.zone.high)}.`);
   if (a.oiChangePct != null) out.push(`Open interest ${pct(a.oiChangePct)}${a.funding != null ? `, funding ${(a.funding * 100).toFixed(4)}%` : ''}${a.takerBuyShare != null ? `, taker buys ${(a.takerBuyShare * 100).toFixed(1)}%` : ''}.`);
-  if (a.rvol != null) out.push(`Relative volume ${a.rvol.toFixed(2)}x${a.callPutRatio != null ? `, call/put volume ${a.callPutRatio.toFixed(2)}` : ''}.`);
+  if (a.rvol != null) out.push(`Relative volume ${a.rvol.toFixed(2)}x${a.callPutRatio != null ? `, call/put volume ${a.callPutRatio.toFixed(2)}` : ''}${a.netInflow != null ? `, main-force net inflow ${wan(a.netInflow)}` : ''}.`);
   return out.join('\n');
 }
